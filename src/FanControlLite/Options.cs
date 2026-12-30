@@ -46,9 +46,7 @@ internal sealed partial class MainWindow
                 if(changed){ if(auto.Checked)Startup.Register(); else Startup.Remove(); }
                 try { Store.Save(next); }
                 catch { if(changed){if(was)Startup.Register();else Startup.Remove();}throw; }
-                bool restart=working && runningCurve && next.OnBattery!=prefs.OnBattery;
                 prefs=next;
-                if(restart){resumeCurve=true;cancel?.Cancel();}
                 optionStatus.Text="Opções salvas";
             }
             catch(Exception ex){optionStatus.Text=ex.Message;ReadStartup();}
@@ -68,7 +66,7 @@ internal sealed partial class MainWindow
         var power=Flow(); modes.Items.AddRange(WindowsPowerMode.Names);
         power.Controls.AddRange([modes,applyMode,undoMode]); l.Controls.Add(power,0,1);
         var buttons=Flow(); var probe=Button("Verificar driver"); var getSensor=Button("Ler CPU Package");
-        buttons.Controls.AddRange([probe,getSensor,pulse]);l.Controls.Add(buttons,0,2);
+        buttons.Controls.AddRange([probe,getSensor,pulse,holdHigh]);l.Controls.Add(buttons,0,2);
         l.Controls.Add(diagnostic,0,3);
         var tools=Flow(); var export=Button("Salvar relatório"); var win=Button("Energia do Windows"); var driver=Button("Página do PawnIO");
         tools.Controls.AddRange([export,win,driver]);l.Controls.Add(tools,0,4);
@@ -91,7 +89,7 @@ internal sealed partial class MainWindow
         export.Click+=(_,_)=>{
             using var dialog=new SaveFileDialog{Filter="Relatório (*.txt)|*.txt",FileName="FanControlLite-relatorio.txt"};
             if(dialog.ShowDialog(this)!=DialogResult.OK)return;
-            try { File.WriteAllText(dialog.FileName,Text+" 0.4.0"+Environment.NewLine+telemetry.Text+Environment.NewLine+Journal.Text); }
+            try { File.WriteAllText(dialog.FileName,Text+Environment.NewLine+telemetry.Text+Environment.NewLine+Journal.Text); }
             catch(Exception ex){MessageBox.Show(ex.Message);}
         };
     }
@@ -101,8 +99,9 @@ internal sealed partial class MainWindow
         if(working || suspect){Journal.Add(latest.Detail);Render();return;}
         working=true;button.Enabled=false;UpdateButtons();
         try{
-            double c=await Task.Run(()=>{using var cpu=new Cpu();cpu.Open();return cpu.Read();});
-            latest=new(c,null,"Automático Lenovo","Leitura avulsa do CPU Package");
+            var sample=await Task.Run(()=>{using var sensors=new Sensors();sensors.Open(SensorKey.Package);return (Value:sensors.Read(),sensors.Label);});
+            double c=sample.Value;
+            latest=new(c,null,"Automático Lenovo","Leitura avulsa",Sensor:sample.Label);
             Journal.Add("CPU Package: "+c.ToString("0.0")+" °C");
         }
         catch(Exception ex){Journal.Add(ex.Message);latest=new(null,null,"Sensor indisponível",ex.Message);}

@@ -1,40 +1,51 @@
-# Fan Control Lite
+# Fan Control Lite 1.0.0
 
-Aplicativo Windows x64 para o Lenovo IdeaPad 1 15IAU7, tipo 82VY, BIOS JKCN54WW. A curva acompanha o sensor Intel **CPU Package** e aplica os modos de ventilação disponíveis através de EnergyDrv. A janela, o executável, o instalador e a bandeja utilizam o mesmo ícone.
+Aplicativo Windows x64 para o Lenovo IdeaPad 1 15IAU7, tipo 82VY, BIOS JKCN54WW. Cada curva acompanha o sensor térmico escolhido e envia os modos de ventilação disponíveis pelo EnergyDrv. O sensor inicial é **CPU Package**. A janela, o executável, o instalador e a bandeja utilizam o mesmo ícone.
+
+## Compatibilidade com notebooks Lenovo
+
+Na versão 1.0.0, o controle da ventoinha exige o **IdeaPad 1 15IAU7**, tipo **82VY**, com BIOS **JKCN54WW**. O aplicativo verifica fabricante, modelo e BIOS antes de enviar comandos. Em outros modelos e revisões de BIOS, ainda é possível usar **Detectar sensores** para consultar as temperaturas disponíveis pelo LibreHardwareMonitor.
+
+O autor do plugin original relata suporte a vários notebooks com o driver **Lenovo ACPI-Compliant Virtual Power Controller**, com exceções em alguns ThinkBook. Isso torna outros modelos candidatos a testes com o mesmo protocolo. Para incluir um novo perfil no Lite, é preciso validar no equipamento a leitura de estado, o modo alto e o retorno ao automático. [Documentação do FanControl.LenovoPlugin](https://github.com/jiarandiana0307/FanControl.LenovoPlugin#supported-devices)
 
 ## Gerar o instalador no GitHub
 
 1. Extraia o projeto na raiz do seu repositório. Confira se o GitHub mostra `.github/workflows/windows.yml` nessa raiz. Pelo Git, use `git add .` para incluir a pasta oculta.
 2. Envie o commit. Em **Actions → Windows build**, acompanhe a compilação. O mesmo workflow aceita execução manual na branch padrão por **Run workflow**.
 3. Abra a execução concluída e baixe **FanControlLite-windows-x64** na seção **Artifacts**. Extraia o artefato e execute **FanControlLite-Setup-win-x64.exe**.
-4. Para publicar o instalador e a edição portátil na página **Releases**, envie uma tag, por exemplo `git tag v0.4.0` e `git push origin v0.4.0`. A organização precisa permitir a escrita de Releases pelo job da tag.
+4. Para publicar o instalador e a edição portátil na página **Releases**, envie uma tag, por exemplo `git tag v1.0.0` e `git push origin v1.0.0`. A organização precisa permitir a escrita de Releases pelo job da tag.
 
 O workflow roda testes da curva, das transições simuladas do driver e uma checagem do aplicativo publicado. Gera instalador, ZIP portátil e SHA-256. A edição x64 inclui o runtime .NET. Os binários gerados por este projeto são distribuídos sem assinatura Authenticode.
 
 ## Primeiro uso
 
-1. Instale o programa e abra-o na conta Windows usada para jogar. O aplicativo solicita elevação para acessar o hardware.
-2. Feche os demais controladores de ventoinha. Em **Sistema**, clique em **Ler CPU Package**. Para a leitura direta da CPU, o LibreHardwareMonitorLib 0.9.6 depende do driver PawnIO. Se necessário, use **Página do PawnIO**, instale a versão assinada da fonte oficial e repita a leitura. A biblioteca de sensores está incluída no aplicativo. O programa consulta somente o hardware de CPU.
-3. Em **Curva**, edite temperatura e alvo. **Ativar curva** salva e inicia o controle. A linha de status mostra a temperatura, o alvo e o comando aplicado. **Salvar curva** também permite atualizar os pontos enquanto a curva está ativa.
-4. **Automático Lenovo** interrompe o controle. **Sair** também solicita a restauração se o aplicativo assumiu a ventilação. A aplicação inicia em modo manual na primeira utilização.
+1. Extraia o pacote portátil inteiro e abra **FanControlLite.exe**, ou use o instalador gerado no Actions. Feche outros controladores de ventoinha antes de ativar a curva. O Windows solicitará elevação.
+2. Com o controle em **Automático Lenovo**, abra **Curva → Detectar sensores**. A lista mostra componente, sensor e temperatura no momento da detecção. **CPU Package** resolve o pacote da CPU na ativação. No i3-1215U, confira essa leitura em **Sistema → Ler CPU Package**. A leitura direta da CPU requer o driver PawnIO. O botão **Página do PawnIO** abre a fonte oficial.
+3. Edite os pontos e pressione **Enter** ou saia da célula. Edições válidas ficam salvas automaticamente. **Ativar curva** inicia a leitura contínua. Na primeira instalação, a curva fica desativada até você iniciá-la. Para experimentar outros ajustes, escolha um nome e clique em **Criar cópia**. Cada uma das oito curvas possíveis guarda sensor, pontos e parâmetros próprios. Uma curva por vez controla a ventoinha do 82VY.
+4. Em **Resposta da ventoinha**, ajuste as rampas, a espera, a histerese, o intervalo de leitura, os limites e o offset. Mudanças feitas durante o controle passam ao motor na próxima atualização. Para ampliar a lista de sensores durante o uso, clique em **Automático Lenovo** antes de detectar novamente. Também é possível trocar entre sensores já detectados com a curva ativa.
+5. **Automático Lenovo** devolve o controle ao firmware. Em **Sistema**, você pode testar o alto por oito segundos ou usar **Manter alto manualmente** até devolver o controle. O modo manual contínuo também verifica a fonte térmica e respeita a opção de uso na bateria.
 
-## Como a curva funciona no 82VY
+## Curva e resposta do 82VY
 
-| Temperatura no exemplo | Alvo configurado | Comando do driver |
-|---|---|---|
-| Abaixo de 60 °C | 50% (primeiro ponto) | Automático Lenovo |
-| De 60 °C até antes de 70 °C | 50% | Automático Lenovo |
-| A partir de 70 °C | 100% | Alto |
+A curva inicial usa interpolação linear entre **50 °C → 30%** e **70 °C → 100%**. Os pontos das extremidades definem o alvo fora do intervalo. Com mais de dois pontos, a interpolação usa o par vizinho da temperatura lida. Leituras fracionárias são mantidas. Os pontos do editor admitem valores inteiros.
 
-Cada ponto aceita um alvo de 0 a 100%. O driver disponível expõe modos discretos. Para este notebook, a aplicação mapeia todo alvo abaixo de 80% para a regulação do firmware e alvos a partir de 80% para alto. Um alvo de 50% deixa a velocidade física a critério do firmware. O software preserva o controle automático também nos alvos baixos. O sensor de RPM da ventoinha ficou indisponível nos testes anteriores.
+| Temperatura do sensor | Alvo da curva padrão |
+|---:|---:|
+| Até 50 °C | 30% |
+| 55 °C | 47,5% |
+| 60 °C | 65% |
+| 65 °C | 82,5% |
+| A partir de 70 °C | 100% |
 
-**Degraus** é o padrão. Com **Interpolação linear** ativa, os mesmos dois pontos resultam em 75% a 65 °C e 80% a 66 °C. Nesse caso, o modo alto começa a 66 °C. Fora dos extremos, o gráfico estende o primeiro ou o último alvo.
+O cabeçalho mostra o **alvo** após offset e limites, o **comando após rampa** e o **modo da ventoinha**. No gráfico, o círculo acompanha o alvo e o triângulo laranja acompanha a rampa. Passe o mouse para consultar um ponto. Para o exemplo **60 °C → 50%, 70 °C → 100%**, o alvo em **65 °C** é **75%**. O modo **Usar degraus** é opcional. As curvas da série 0.4 mantêm seus pontos, a opção de degraus quando presente e os tempos salvos. O botão **Exemplo 50° / 70°** reaplica os novos parâmetros padrão à curva selecionada.
 
-**Histerese e redução.** A ativação ocorre na primeira leitura que atinge o limiar. Para reduzir, a temperatura precisa ficar abaixo do limiar menos a histerese por todo o atraso configurado. Nos valores iniciais (3 °C e 15 s), uma curva em degraus que entra no alto a 70 °C volta ao automático após passar 15 segundos seguidos abaixo de 67 °C. O intervalo de leitura pode variar de 1 a 4 segundos.
+**Subida e descida.** Na primeira leitura o motor parte do alvo da temperatura observada. A partir daí, o padrão é subir 20 e descer 5 pontos percentuais por segundo, usando relógio monotônico. Uma mudança de alvo de 30% para 100% leva 3,5 s a partir da leitura da mudança. A queda inversa leva 14 s após a confirmação do resfriamento. O aquecimento atualiza imediatamente a referência. Para baixá-la, a temperatura deve cair ao menos 2 °C em relação à referência aceita e permanecer nessa faixa por 2 s. Um retorno à faixa anterior cancela a espera. O motor lê o sensor a cada 1 s por padrão e acompanha a rampa em intervalos de até 250 ms entre leituras.
 
-**Comportamento físico.** O alto solicita a função de limpeza do driver. Enquanto a curva pede alto, o programa renova o comando aproximadamente a cada 8 s, verificando os estados 3 (alto) e 133 (automático). Os testes anteriores neste notebook registraram dois pulsos de 8 s com retorno 133 → 3 → 133. O usuário observou rotação estável. A regularidade acústica, a temperatura e o consumo em sessões longas precisam de validação no equipamento.
+**Ventoinha física.** O driver do 82VY oferece dois estados confirmados neste projeto. Comando abaixo de 80% deixa o firmware controlar a ventoinha (estado 133). A partir de 80%, o programa solicita alto (estado 3). O percentual representa uma solicitação do software. O protocolo utilizado não fornece controle PWM proporcional, ajuste de partida/parada ou leitura de RPM associada a essa ventoinha. O alto usa a função de limpeza do EnergyDrv e é renovado aproximadamente a cada 8 s enquanto solicitado. No automático, a rotação física pode variar sob controle da Lenovo.
 
-**Falhas.** Uma leitura inválida, erro de comunicação ou controlador concorrente interrompe a curva e dispara a tentativa de retorno quando o programa assumiu o modo alto. Se a confirmação de retorno falhar, a janela indica o problema e oferece **Automático Lenovo** para tentar novamente. Encerramento forçado ou travamento do Windows pode interromper a restauração. Ao suspender, o aplicativo cancela a sessão. Ao retomar, tenta reabrir o sensor antes de voltar à curva que estava ativa. O valor de 27,9 °C de zona ACPI observado na v0.1 não é usado como temperatura de CPU.
+**Sensores e falhas.** A detecção consulta sensores absolutos que o LibreHardwareMonitor consegue ler, incluindo CPU, GPU, placa-mãe e armazenamento conforme o equipamento. Leituras relativas como Distance to TjMax são excluídas. Durante a curva, o motor atualiza apenas o ramo do sensor selecionado. A perda da fonte ou a rejeição de um comando encerra a sessão e tenta restaurar o firmware quando o aplicativo assumiu o controle. Ao trocar a fonte, o programa libera o modo alto antes de abrir o novo sensor.
+
+**Encerramento e recuperação.** Ao sair ou suspender, a sessão libera o modo alto e verifica o retorno ao automático. Uma sessão que chegou a assumir a ventoinha deixa um marcador local até ser encerrada. Após interrupção inesperada, a próxima abertura verifica modelo, BIOS, conflitos e estado antes de restaurar um alto pendente. O programa só pode fazer essa verificação quando volta a executar. Se o retorno falhar, use **Automático Lenovo** para tentar novamente após verificar o driver. Uma curva ativa pode ser retomada após a suspensão.
 
 ## Inicialização e bandeja
 

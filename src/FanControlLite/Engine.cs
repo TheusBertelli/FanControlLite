@@ -1,61 +1,55 @@
 using System;
-using System.Threading;
 using System.Diagnostics;
+using System.IO;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace FanControlLite;
 
 internal sealed class EnergyIo : IFanIo
 {
+    internal bool Recorded { get; private set; }
+    internal static string Marker => Path.Combine(Store.Folder, "fan-session.pending");
     public uint State() => EnergyDriver.ReadState();
-    public void Set(bool high) => EnergyDriver.SetHigh(high);
+    public void Set(bool high)
+    {
+        if (high && !Recorded)
+        {
+            Directory.CreateDirectory(Store.Folder);
+            File.WriteAllText(Marker, "82VY JKCN54WW");
+            Recorded = true;
+        }
+        EnergyDriver.SetHigh(high);
+    }
     public void Settle(int ms) => Thread.Sleep(ms);
+    internal static void Clear() { if (File.Exists(Marker)) File.Delete(Marker); }
 }
 
-internal sealed record Reading(double? Celsius, double? Percent, string Mode, string Detail);
+internal sealed class WindowsLoopHost : ILoopHost
+{
+    private readonly Stopwatch clock = Stopwatch.StartNew();
+    public long Millis => clock.ElapsedMilliseconds;
+    public bool OnAc => SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
+    public IThermalSource Open(SensorKey key)
+    {
+        var sensors = new Sensors();
+        try { sensors.Open(key); return sensors; }
+        catch { sensors.Dispose(); throw; }
+    }
+    public void CheckConflicts() => Compatibility.CheckConflicts();
+    public bool Wait(int ms, CancellationToken token) => token.WaitHandle.WaitOne(ms);
+}
+
 internal static class Engine
 {
-    internal static void Loop(Preferences p, CancellationToken token, Action<Reading> publish)
+    internal static void Loop(Func<Preferences> settings, CancellationToken token, Action<Reading> publish, bool manualHigh=false)
     {
         Compatibility.Verify();
         Compatibility.CheckConflicts();
-        var fan = new FanSession(new EnergyIo());
-        var governor = new Governor();
-        var clock = Stopwatch.StartNew();
-        long checkProcessesAt = 0;
-        bool? previousHigh = null;
-        using var cpu = new Cpu();
-        try
-        {
-            cpu.Open();
-            fan.CheckIdle();
-            while (!token.IsCancellationRequested)
-            {
-                long started = clock.ElapsedMilliseconds;
-                if (started >= checkProcessesAt)
-                {
-                    Compatibility.CheckConflicts();
-                    checkProcessesAt = started + 15000;
-                }
-                double temp = cpu.Read();
-                long sampleTime = clock.ElapsedMilliseconds;
-                if (sampleTime - started > 5000)
-                    throw new InvalidOperationException("Leitura da CPU demorou mais de 5 segundos.");
-                bool powerAllowed = p.OnBattery || SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
-                if (!powerAllowed) governor = new Governor();
-                bool high = powerAllowed && governor.Evaluate(p.Curve,temp,sampleTime);
-                fan.Update(high,sampleTime,token);
-                string mode = high ? "Alto · confirmado pelo driver" : "Automático Lenovo";
-                string detail = powerAllowed ? "CPU Package · curva ativa" : "Pausada fora da tomada";
-                publish(new Reading(temp,p.Curve.Target(temp),mode,detail));
-                if (previousHigh != high) Journal.Add(mode);
-                previousHigh = high;
-                long next = Math.Min(sampleTime + p.Curve.SampleSeconds * 1000L, fan.RenewAt);
-                int wait = (int)Math.Clamp(next - clock.ElapsedMilliseconds, 1, 4000);
-                if (token.WaitHandle.WaitOne(wait)) break;
-            }
-        }
-        finally { fan.Release(); }
+        var io=new EnergyIo();
+        var fan=new FanSession(io);
+        try { ControlLoop.Run(settings, fan, new WindowsLoopHost(), token, publish, manualHigh); }
+        finally { if(io.Recorded && !fan.OwnsCommand) EnergyIo.Clear(); }
     }
 
     internal static void Pulse(CancellationToken token, Action<Reading> publish)
@@ -68,16 +62,17 @@ internal static class Engine
         try
         {
             fan.Update(true,0,token);
-            publish(new Reading(null,100,"Alto · confirmado pelo driver","Teste de 8 segundos"));
+            publish(new(null,null,"Alto · confirmado pelo driver","Teste manual de 8 segundos"));
             token.WaitHandle.WaitOne((int)Math.Max(0,8000 - timer.ElapsedMilliseconds));
         }
-        finally { fan.Release(); }
+        finally { fan.Release(); EnergyIo.Clear(); }
     }
 
     internal static void Restore()
     {
         Compatibility.Verify();
         Compatibility.CheckConflicts();
-        new FanSession(new EnergyIo()).Release(true);
+        new FanSession(new EnergyIo()).RestoreKnown();
+        EnergyIo.Clear();
     }
 }

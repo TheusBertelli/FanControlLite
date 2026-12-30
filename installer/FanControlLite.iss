@@ -1,8 +1,9 @@
-#define Version "0.4.0"
+#define Version "1.0.0"
 [Setup]
 AppId={{09A07DFB-5167-4DAA-960C-B1123919A2C2}
 AppName=Fan Control Lite
 AppVersion={#Version}
+VersionInfoVersion={#Version}.0
 DefaultDirName={autopf}\FanControlLite
 DisableDirPage=yes
 UsePreviousAppDir=no

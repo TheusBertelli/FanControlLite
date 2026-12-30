@@ -12,7 +12,7 @@ namespace FanControlLite;
 
 internal sealed partial class MainWindow : Form
 {
-    private Preferences prefs;
+    private volatile Preferences prefs;
     private CancellationTokenSource cancel;
     private Task operation = Task.CompletedTask;
     private bool working, runningCurve, restoring, booted, exiting, suspended, resumeCurve, armed, firstHidden, suspect;
@@ -24,6 +24,7 @@ internal sealed partial class MainWindow : Form
     private readonly Button start = Button("Ativar curva");
     private readonly Button stop = Button("Automático Lenovo");
     private readonly Button pulse = Button("Testar alto por 8 s");
+    private readonly Button holdHigh = Button("Manter alto manualmente");
     private ToolStripMenuItem trayStart, trayStop;
     private readonly TabControl tabs = new(){Dock=DockStyle.Fill};
 
@@ -35,14 +36,14 @@ internal sealed partial class MainWindow : Form
         using var loaded = new Icon(stream);
         fanIcon=(Icon)loaded.Clone();
         Icon=fanIcon;
-        Text="Fan Control Lite";
+        Text="Fan Control Lite "+typeof(Program).Assembly.GetName().Version.ToString(3);
         Font=new Font("Segoe UI",10);
         BackColor=Color.FromArgb(246,248,249);
         MinimumSize=new Size(720,565);
         ClientSize=new Size(820,650);
         StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi;
-        tray=new NotifyIcon{Icon=fanIcon,Text="Fan Control Lite",Visible=true};
+        tray=new NotifyIcon{Icon=fanIcon,Text=this.Text,Visible=true};
         tray.ContextMenuStrip=new ContextMenuStrip();
         tray.ContextMenuStrip.Items.Add("Abrir Fan Control Lite",null,(_,_)=>Reveal());
         trayStart=(ToolStripMenuItem)tray.ContextMenuStrip.Items.Add("Ativar curva salva",null,(_,_)=>Launch(true));
@@ -51,7 +52,7 @@ internal sealed partial class MainWindow : Form
         tray.DoubleClick+=(_,_)=>Reveal();
 
         var layout=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(14),RowCount=3,ColumnCount=1};
-        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,50));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute,70));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute,49));
         layout.Controls.Add(telemetry,0,0);
@@ -67,6 +68,7 @@ internal sealed partial class MainWindow : Form
         MakeSystemTab();
         start.Click+=(_,_)=>{ if (SaveCurve()) Launch(true); };
         stop.Click+=(_,_)=>ManualStop();
+        holdHigh.Click+=(_,_)=>Launch(false,true);
         pulse.Click+=(_,_)=>Launch(false);
         hide.Click+=(_,_)=>Hide();
         exit.Click+=(_,_)=>ExitApp();
@@ -77,6 +79,7 @@ internal sealed partial class MainWindow : Form
         FormClosing+=HandleClosing;
         FormClosed+=(_,_)=>{
             SystemEvents.PowerModeChanged-=PowerChanged;
+            autoSave.Dispose();
             refresh.Dispose();
             tray.Visible=false;
             tray.ContextMenuStrip.Dispose();
@@ -91,7 +94,13 @@ internal sealed partial class MainWindow : Form
         if(booted)return;
         booted=true;
         ReadStartup(); UpdatePower(); UpdateButtons(); Render();
-        if(prefs.RunCurveOnLaunch) Launch(true);
+        if(System.IO.File.Exists(EnergyIo.Marker))
+        {
+            suspect=true;
+            Journal.Add("Sessão anterior interrompida. Verificando o estado de ventilação.");
+            RequestRestore(prefs.RunCurveOnLaunch);
+        }
+        else if(prefs.RunCurveOnLaunch) Launch(true);
     }
 
     protected override void SetVisibleCore(bool value)
@@ -124,8 +133,13 @@ internal sealed partial class MainWindow : Form
         var r=latest;
         string t=r.Celsius.HasValue ? r.Celsius.Value.ToString("0.0")+" °C" : "— °C";
         string percent=r.Percent.HasValue ? r.Percent.Value.ToString("0.#")+"%" : "—";
-        telemetry.Text="CPU "+t+"     •     Alvo "+percent+"     •     "+r.Mode+Environment.NewLine+r.Detail;
-        preview.Live=r.Celsius;
+        string command=r.Command is double value ? value.ToString("0.#")+"%" : "—";
+        string sensor=string.IsNullOrEmpty(r.Sensor) ? r.Detail : r.Sensor+"   ·   "+r.Detail;
+        telemetry.Text=sensor+Environment.NewLine+t+"     •     Alvo "+percent+"     •     Após rampa "+command
+            +Environment.NewLine+"Ventoinha: "+r.Mode;
+        bool matching=r.Model!=null && preview.Model.Sensor==r.Model.Sensor;
+        preview.Live=matching ? r.Celsius : null;
+        preview.Command=matching && ReferenceEquals(preview.Model,r.Model) ? r.Command : null;
         preview.Invalidate();
         if(tabs.SelectedTab==systemTab && diagnostic.Text!=Journal.Text) diagnostic.Text=Journal.Text;
     }
@@ -134,20 +148,21 @@ internal sealed partial class MainWindow : Form
     {
         start.Enabled=trayStart.Enabled=!working && !suspect && !suspended;
         stop.Enabled=trayStop.Enabled=!restoring && (working || suspect || !suspended);
-        pulse.Enabled=start.Enabled;
+        holdHigh.Enabled=pulse.Enabled=start.Enabled;
+        detect.Enabled=start.Enabled;
+        detect.Text=runningCurve ? "Pause para detectar" : "Detectar sensores";
     }
 
-    private async void Launch(bool curveMode)
+    private async void Launch(bool curveMode, bool manualHigh=false)
     {
         if(working || suspect || suspended || exiting) return;
         resumeCurve=false; working=true; runningCurve=curveMode; armed=curveMode; cancel=new();
         var token=cancel.Token;
-        var snapshot=prefs;
         UpdateButtons();
-        latest=new(null,null,"Conectando",curveMode ? "Abrindo sensor e driver" : "Preparando teste");
-        Journal.Add(curveMode ? "Curva iniciada." : "Teste de 8 s iniciado.");
+        latest=new(null,null,"Conectando",curveMode ? "Abrindo sensor e driver" : manualHigh ? "Abrindo controle manual" : "Preparando teste");
+        Journal.Add(curveMode ? "Curva iniciada." : manualHigh ? "Modo alto manual iniciado." : "Teste de 8 s iniciado.");
         operation=Task.Run(()=>{
-            if (curveMode) Engine.Loop(snapshot,token,r=>latest=r);
+            if (curveMode || manualHigh) Engine.Loop(()=>prefs,token,r=>latest=r,manualHigh);
             else Engine.Pulse(token,r=>latest=r);
         });
         try
@@ -180,18 +195,20 @@ internal sealed partial class MainWindow : Form
         if(working) { cancel?.Cancel(); return; }
         if(!suspended) RequestRestore();
     }
-    private async void RequestRestore()
+    private async void RequestRestore(bool startAfter=false)
     {
         if(working || exiting)return;
         working=true; restoring=true; UpdateButtons();
-        try { operation=Task.Run(Engine.Restore); await operation; suspect=false;
+        bool restored=false;
+        try { operation=Task.Run(Engine.Restore); await operation; suspect=false; restored=true;
               latest=new(null,null,"Automático Lenovo","Retorno ao estado 133 confirmado"); }
         catch(Exception ex) { suspect = suspect || ex is RestoreException; latest=new(null,null,"Verifique o driver",ex.Message); Journal.Add(ex.Message); }
-        finally { working=false; restoring=false; UpdateButtons(); Render(); if(exiting)Close(); }
+        finally { working=false; restoring=false; UpdateButtons(); Render(); if(exiting)Close(); else if(restored && startAfter && !suspended)Launch(true); }
     }
     private void ExitApp() { exiting=true; resumeCurve=false; cancel?.Cancel(); if(!working)Close(); }
     private void HandleClosing(object sender,FormClosingEventArgs e)
     {
+        if(booted && (dirty || grid.IsCurrentCellInEditMode)) SaveCurve();
         if(e.CloseReason==CloseReason.UserClosing && !exiting && prefs.CloseToTray && !suspect)
         { e.Cancel=true; Hide(); return; }
         exiting=true; resumeCurve=false; cancel?.Cancel();

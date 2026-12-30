@@ -26,6 +26,16 @@ internal sealed class FanSession(IFanIo io)
             throw new InvalidOperationException("Estado inicial inesperado. Feche outros controles e use Restaurar ventilação.");
     }
 
+    internal void RestoreKnown()
+    {
+        switch (io.State())
+        {
+            case HighState: Release(true); break;
+            case FirmwareState: break;
+            default: throw new InvalidOperationException("Estado de ventilação desconhecido. Confira o driver Lenovo.");
+        }
+    }
+
     internal void Update(bool wantHigh, long nowMs, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
