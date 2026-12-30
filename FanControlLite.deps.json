@@ -7,7 +7,7 @@
   "targets": {
     ".NETCoreApp,Version=v10.0": {},
     ".NETCoreApp,Version=v10.0/win-x64": {
-      "FanControlLite/0.5.0": {
+      "FanControlLite/1.1.0": {
         "dependencies": {
           "LibreHardwareMonitorLib": "0.9.6",
           "System.Management": "10.0.2",
@@ -959,7 +959,7 @@
     }
   },
   "libraries": {
-    "FanControlLite/0.5.0": {
+    "FanControlLite/1.1.0": {
       "type": "project",
       "serviceable": false,
       "sha512": ""
